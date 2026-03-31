@@ -1,0 +1,223 @@
+---
+title: "Hw 1 PSTAT 131"
+author: "Felix Ngo"
+output:
+  pdf_document: default
+  html_document: default
+date: "2025-10-14"
+---
+
+```{r setup, include=FALSE}
+library(tidyverse)
+library(dplyr)
+library(knitr)
+library(kableExtra)
+
+knitr::opts_chunk$set(echo = TRUE)
+knitr::opts_chunk$set(fig.width=7, fig.height=5)
+options(digits = 4)
+
+
+indent1 = '    '
+indent2 = '        '
+indent3 = '            '
+```
+
+```{r read}
+algae <- read_table("algaeBloom.txt", col_names= c('season','size','speed','mxPH','mnO2','Cl','NO3','NH4', 'oPO4','PO4','Chla','a1','a2','a3','a4','a5','a6','a7'), na="XXXXXXX")
+glimpse(algae)
+```
+
+# Descriptive Summary Statistics:
+
+| (a) Count of number of observations:
+
+```{r summarize}
+season_count_a <- algae %>% 
+  group_by(season) %>%
+  summarise(n=n())
+
+kable(season_count_a) %>%
+  kable_styling()
+```
+
+| (b) 
+
+```{r summarise_na}
+num_na <- algae %>%
+  summarise(sum(is.na(.)))
+```
+
+| * There are `r num_na` NA values in the dataset.
+| 
+
+```{r chem_statistic}
+summary_algae <- algae %>%
+  na.exclude %>%
+  select(where(is.numeric), -c(a1:a7)) %>%
+  summarise(across(everything(), 
+            list(
+              mean = function(x) mean(x),
+              var = function(x) var(x)
+            ))) %>%
+  pivot_longer(everything(),
+               names_to = c("chemical", "statistic"),
+               names_sep = "_") %>%
+  pivot_wider(names_from = chemical, values_from = value)
+  
+kable(summary_algae) %>%
+  kable_styling()
+```
+
+|  * The magnitude for the mean and variance for the chemicals indicate that some chemicals such as `Cl`, `NH4`, `oPO4`, `NO3`, `Chla` and `PO4` are extremely spread out since they have extremely high variance compared to their means. Whereas, chemicals such as `mxPH` and `mnO2`have more precise measurements and low spread respectively since they have smaller variance compared to their means 
+|
+|
+| (c) Compute median and Median Absolute Deviation and compare with mean and variance
+|
+|
+
+$$
+\begin{aligned}
+\textrm{MAD}_{\textrm{median}} &= \textrm{median}(|X_i - \textrm{median}(X)|)
+\end{aligned}
+$$
+
+```{r mads}
+median.abs.d <- function(x){
+  m <- median(abs(x - median(x)))
+  return(m)
+}
+
+median.ad <- algae %>%
+  na.exclude() %>%
+  select(where(is.numeric), -c(a1:a7)) %>%
+  summarise(across(everything(), median.abs.d)) %>%
+  pivot_longer(cols = everything(),
+               names_to = "chemical",
+               values_to = "value") %>%
+  mutate(statistic = "mad") 
+  
+
+mads_table <- bind_rows(median.ad) %>%
+  pivot_wider(id_cols = statistic,
+              names_from = chemical, 
+              values_from = value)
+
+summary_algae <- algae %>%
+  na.exclude %>%
+  select(where(is.numeric), -c(a1:a7)) %>%
+  summarise(across(everything(), 
+            list(
+              mean = function(x) mean(x),
+              var = function(x) var(x),
+              median = function(x) median(x)
+            ))) %>%
+  pivot_longer(everything(),
+               names_to = c("chemical", "statistic"),
+               names_sep = "_") %>%
+  pivot_wider(names_from = chemical, values_from = value)
+
+mad <- bind_rows(median.ad) %>%
+  pivot_wider(id_cols = statistic,
+              names_from = chemical, 
+              values_from = value)
+
+summary_algae <- summary_algae %>%
+  add_row(mad)
+  
+
+kable(summary_algae, caption = "Summary + MAD table") %>%
+  kable_styling()
+```
+
+
+| * From the `median` to the `mean` values: 
+|         - `mxPH`, `mnO2`, and `NO3` have *similar* median and means which implies that their distribution is roughly symmetric or balanced.
+|         - `Cl`, `NH4`, `oPO4`,  `PO4`, and `Chla` have *smaller* medians to their means which implies that their distribution is right skewed. `NH4` has the greatest difference so it implies that strong outliers and that the data is assymetrical.
+|
+| * From the `variance` to the `mads` values:
+|         - `mxPH` is the only chemical that has its `mads` value lower than its variance, which implies that the spread of the data is typical and consistent. There are no huge outliers. Also, since both of their values are small that means the data is very clustered.
+|         - `mnO2`, `Cl`, `NO3`, `NH4`, `oPO4`, and `Chla` all values with extremely high variance compared to their `mads` value. This implies that the spread of the data is larger further away from the mean; the data is more spread out away from the mean. 
+|
+
+---
+
+\newpage
+
+# Data Visualization
+
+| (a) Histogram, density and rug, and boxplot
+
+```{r visualization, out.width='50%', fig.show='hold'}
+ggplot(algae, aes(x=NH4)) + 
+  geom_histogram(bins = 10, binwidth = 2000) +
+  labs(
+    title = "Histogram of NH4",
+    y = "Probability Density"
+  )
+
+ggplot(algae, aes(x=NH4)) + 
+  geom_histogram(bins = 10, binwidth = 2000) +
+  geom_density() + 
+  geom_rug()+
+  labs(
+    title = "Histogram of NH4",
+    y = "Probability Density"
+  )
+ggplot(algae, aes(x=speed, y = a4, color=speed)) +
+  geom_boxplot()
+```
+
+| Based on the histogram and the variance and MAD comparison from before we can see that the distribution is heavily skewed to the right.
+| I notice that for high speeds, the algae `a4` has very high outliers and that their median is at 0. For all speeds, their medians and general quartile sizes are relatively the same. At mediam speed, the max is marginally higher.
+
+# Dealing with Missing Values
+
+| (a) How many observations contain missing values?
+
+```{r missing values}
+na_rcount <- algae %>%
+  filter(!complete.cases(.)) %>%
+  nrow(.)
+
+na_ccount <- algae %>%
+  summarise(across(everything(), function(x) sum((is.na(x)))))
+
+kable(na_ccount, caption="Number of NA per category") %>%
+  kable_styling()
+```
+
+| There are `r na_rcount` observations that have NA values.
+|
+| (b) Removing Observations with missing values
+
+```{r remove NA}
+algae.del. <- algae %>%
+  filter(complete.cases(.))
+
+algae.rows <- nrow(algae.del.)
+
+```
+
+| There are `r algae.rows` rows that now after removing the observations with missing values.
+|
+
+# 4 Bias-Variance Tradeoff
+
+$$
+E\left[(y_0 - \hat{f}(x_0))^2\right] = Var(\hat{f}(x_0)) + \left[Bias(\hat{f}(x_0))\right]^2 + Var(\epsilon)
+$$
+
+| (a) Irreducible and reducible error:
+| 
+| The variance and bias of $\hat{f}(x_0)$ represents the reducible error, and $Var(\epsilon)$ represents the irreducible error.
+|
+| (b) Showing expected test error is always at least as large as the irreducible error:
+
+$$
+\begin{aligned}
+Var(\hat{f}(x_0)) + \left[Bias(\hat{f}(x_0))\right]^2 \ge 0  \textrm{ Since both terms are squaring their values} \\
+E\left[(y_0 - \hat{f}(x_0))^2\right] = Var(\hat{f}(x_0)) +  \left[Bias(\hat{f}(x_0))\right]^2 + Var(\epsilon) \ge Var(\epsilon) 
+\end{aligned} 
+$$
+

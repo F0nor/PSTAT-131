@@ -1,0 +1,427 @@
+---
+title: 'Lab 3: Linear Regression'
+output: pdf_document
+subtitle: PSTAT 131/231, Fall 2025
+header-includes: \usepackage{mathtools}
+urlcolor: blue
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo=TRUE, 
+                      cache=FALSE, 
+                      fig.width=5, 
+                      fig.height=5,
+                      fig.align='center')
+indent1 = '    '      
+indent2 = paste(rep(indent1, 2), collapse='')
+```
+
+> ### Learning Objectives
+>
+> -   A very quick review of linear regression and it's practical considerations
+> -   Fit logistic model using `lm()` and the related functions
+
+------------------------------------------------------------------------
+
+## The lm() function
+
+We will be looking at data of people from different states in the US and predict their average life expectancy based off other attributes.
+
+```{r}
+library(tibble)
+data(state)
+statedata <- data.frame(state.x77, row.names = state.abb)
+?state.x77
+head(statedata)
+# Can use the . to indicate to include all the other variables in your model
+lmod <- lm(Life.Exp ~ ., statedata)
+summary(lmod)
+
+```
+
+The residuals look promising as it is pretty symmetrical and centered around zero.
+
+The linear regression equation for the true Life.Exp value is
+$$
+\text{Life.Exp} = \beta_0+\beta_1\times\text{Population} + \beta_2 \times \text{Income}+...+\epsilon,
+$$
+
+where $\beta_i$ are the true coefficients and $\epsilon$ is some other factor errors not in data (ex: access to healthcare, diet).
+
+_Note the above equation is for the **true** value of Life.Exp, **NOT** for a predicted/estimated value_. The euqation is only a conceptual representation of the linear relationship between Life.Exp and the other attributes.
+
+The coefficients in the R output correspond to "estimated coefficients," denoted by $\hat \beta_i$, which is what we use to build our model for prediction. In the model, we no longer have the $\epsilon$ term, as the model disregards outside factors.
+
+The t-value and p-value help determine which attributes are significant predictors. Bigger t-value, aka smaller p-value, indicate significant predictors. If we use 5% as significance level, then the attribute Murder and HS.Grad are significant predictors.
+
+The attribute Murder is especially significant, which makes sense since it directly affects life expectancy.
+
+### Hypothesis testing
+
+```{r}
+n <- dim(statedata)[1] # number of observations
+p <- 7 # number of predictors
+
+round(coefficients(summary(lmod)), 5)
+```
+
+Let's double check `HS.Grad` t-value and p-value
+
+```{r}
+# summary output t - value
+coefficients(summary(lmod))[6,3] # t - value
+
+# calculate t-value of HS.Grad from table
+t_value <- coefficients(summary(lmod))[6,1]/coefficients(summary(lmod))[6,2]
+
+# check if calculated t-value agrees with t-value in table
+(coefficients(summary(lmod))[6,3]) == t_value
+
+# calculate p-value of HS.Grad
+pt(q = -t_value, df = n - p - 1) * 2
+
+round(coefficients(summary(lmod)), 5)
+
+# check if calculated p-value agrees with p-value in table
+(pt(q = -t_value, df = n - p - 1) * 2) == coefficients(summary(lmod))[6,4]
+
+```
+Degree of freedom is $n-p-1$ because we have a total of $n=50$ data points, so we start with 50 degrees of freedom. But for each coefficient used to predict life expectancy, we lose a degree of freedom. That is because each parameter is associated with one fixed $\beta_i$, making it lose the freedom to be picked freely. Lastly we subtract 1 for the intercept. 
+
+### R\^2
+
+$$R^2 = 1 - \frac{SSR}{SST} = 1 - \frac{\sum_{i=1}^n(y_i-\hat{y_i})^2}{\sum_{i=1}^n(y_i-\bar{y_i})^2}$$
+Here are three ways to calculate $R^2$: from equation, from summary statistic, or with the cor() function
+```{r}
+# from equation above
+y <- statedata$Life.Exp # Response values
+y_hat <- fitted(lmod) # Fitted Values
+e <- y - y_hat # Residuals
+y_bar <- mean(y) 
+SST <- sum((y - y_bar)^2)
+
+r_2 <- 1 - (sum(e^2)/SST) 
+r_2
+
+# directly fetch from summary statistic
+summary(lmod)$r.squared
+
+# r is just correlation coefficient
+r <- cor(y_hat,y) 
+r^2
+
+```
+
+Notes on $R^2$
+
+-   Always between 0 and 1
+-   Can interpret as $R^2 \times 100$ percent of the variation in Y is explained by the variation in the predictors.
+
+## Confidence Intervals
+
+Can calculate a confidence interval by entering values into formula:
+
+$$\hat\beta_j \pm (t_{n-p-1}^{\alpha/2}\boldsymbol{SE}(\hat\beta_j))$$
+
+```{r}
+std_errors <- (coef(summary(lmod))[, "Std. Error"]) # Standard errors
+Beta_hats <- (coefficients(lmod)) # estimates of coefficients 
+t_pct <- qt(p = 0.95, df = n - p - 1) # t-statistic for a 90% CI
+
+CI_90 <-  tibble(Beta_j = names(Beta_hats), 
+                 lower_bound = Beta_hats - t_pct*std_errors, 
+                 upper_bound = Beta_hats + t_pct*std_errors) # 90% CIs 
+CI_90
+```
+
+Can also use the `confint` function
+
+```{r}
+?confint
+
+confint(lmod, level = .90) # 90% CIs
+
+confint(lmod, level = 0.95) # 95% CIs
+
+```
+
+## Prediction interval for new observations
+
+**95% Prediction Interval for new observation**
+
+```{r}
+
+new_data <- data.frame(Population = 1000,
+                       Income = 4000,
+                       Illiteracy = 1.1,
+                       Murder = 10.5,
+                       HS.Grad = 57.8,
+                       Frost = 55,
+                       Area = 83000) # new data saved as a data frame in R
+
+predict(lmod, newdata = new_data, 
+        level = 0.95, interval = 'predict')
+
+```
+
+## F - Test
+
+-   Testing a Subset of Parameters Equal 0
+
+$$F = \frac{\frac{SSR_m - SSR_M}{(df_m - df_M)}}{\frac{SSR_M}{df_M}}$$
+
+### Global F Test
+
+A Global F-Test determines whether your entire regression model is significant. It checks if at least one of your predictor variables has a non-zero coefficient. 
+$$
+H_0: \beta_1 = \beta_2 = ... = \beta_p = 0, \quad H_A: \exists i \in (1,p) \text{  s.t.  } \beta_i \neq 0.
+$$
+
+```{r}
+mod_M <- lm(Life.Exp ~ ., statedata) # Larger model with all the predictors
+mod_m <- lm(Life.Exp ~ 1, statedata) # Smaller model with only intercept
+anova(mod_m, mod_M) # Global F - Test
+
+# A large F-value indicates the model has at least one predictor that is significant
+(F_value <- ((88.299 - 23.297)/7)/(23.297/42))
+summary(mod_M)
+
+```
+
+We can see that the RSS decreases significantly when we use the whole model. The p-value is also very small, indicating at least one predictor is significant.
+
+### Partial F Test
+
+Instead of testing on all predictors, we can choose which ones we are interested in to see if they are significant.
+$$
+H_0: \beta_{HS.Grad} = \beta_{Frost} = 0, \quad H_A:\beta_{HS.Grad} \neq 0 \text{  or  } \beta_{Frost} \neq 0.
+$$
+
+```{r}
+mod_M <- lm(Life.Exp ~ ., statedata) # Larger model with all the predictors
+mod_m <- lm(Life.Exp ~ Population + 
+                       Income +
+                       Illiteracy + 
+                       Murder + 
+                       Area, statedata) # smaller model without HS.Grad and Frost
+
+anova(mod_m, mod_M)
+
+```
+Again the p-value is small, so indeed either HS.Grad or Frost are significant predictors of Life.Exp.
+
+
+**Now lets test the null hypothesis that** $\beta_{Income} = \beta_{Area} = \beta_{Illiteracy} = 0$
+
+```{r}
+mod_M <- lm(Life.Exp ~ ., statedata) # Larger model with all the predictors
+mod_m <- lm(Life.Exp ~ Population + 
+                       Murder + 
+                       HS.Grad + 
+                       Frost, statedata) # smaller model without Income, Area, and Illiteracy
+
+anova(mod_m, mod_M)
+
+```
+Here we see the p-value is large, indicating that none of these predictors are significant, which means we can delete these attributes if we want to downsize our model.
+
+# Polynomial Regression
+
+## Adding polynomial terms to our model with the I() function
+
+Recall the `I()` function simply ensures R interprets operators like `^2` and `*` as mathematical operators inside the `lm()` function. Without the `I()`, they are treated like interaction operators (soon to be covered).
+
+```{r, out.width='45%'}
+## Simulated data
+n <- 100
+x <-  seq(1, 5, length = n)
+y <-  5 + 12 * x - 3 * x ^ 2 + 
+  rnorm(n, mean = 0, sd = sqrt(2))
+
+# visualize data
+par(mfrow = c(1,2))
+# side note, the plot functions below do the same thing. 
+plot(x,y)
+plot(y ~ x)
+
+
+# model without polynomial terms
+fit <-  lm(y ~ x)
+summary(fit)
+yhat <-  fitted(fit) # fitted values
+
+plot(x, y, main = 'Plot of data with\nLinear Fit')
+lines(x, yhat, col = 2)
+
+plot(fit, which = 1)
+```
+Recall a well-fitted model has white noise residuals, meaning the residuals do not display any patterns. Here we can see that is not the case, since we fitted a linear model to quadratic data. 
+
+```{r,out.width='45%'}
+# model with quadratic term
+fit_2 <-  lm(y ~ x + I(x ^ 2))
+summary(fit_2)
+yhat_2 <-  fitted(fit_2) # fitted values
+
+plot(x, y, main = 'Plot of data with\nQuadratic Fit')
+lines(x, yhat_2, col = 2)
+
+plot(fit_2, which = 1)
+
+```
+We can see the residuals spread out evenly and do not display any trends, thus our model is a good fit.
+
+# Interactions
+
+If relationship between $Y$ and $X_1, ..., X_p$ is not additive, then can add interaction terms.
+
+### Interaction between 2 continuous variable
+
+An interaction between variables $x_1$ and $x_2$ has syntax `x1:x2`. To include an interaction between the two predictors, we can do `lm(y ~ x1 + x2 + x1:x2)`, or equivalently, `lm(y ~ x1 * x2)`
+
+Below we interact the variables Frost (`x1`) and Murder (`x2`) to predict income, so the linear model becomes
+$$
+\widehat{\text{Income}} = \hat \beta_0+\hat \beta_1 \times \text{HS.Grad} + \hat \beta_2 \times \text{Murder}+\hat\beta_3\times(\text{HS.Grad}\times\text{Murder}).
+$$
+
+```{r}
+data(state)
+statedata <- data.frame(state.x77, row.names = state.abb)
+head(statedata)
+print(statedata$Frost : statedata$Murder)
+
+mod1 <- lm(Income ~ Frost + Murder + Frost:Murder, 
+           data = statedata) 
+
+# can also write the model like this:
+mod1 <- lm(Income ~ Frost * Murder, data = statedata) 
+summary(mod1)
+```
+
+p-value is less than a threshold value of $\alpha =$ 0.05, thus there is significant evidence that the interaction term between `Frost` and `Murder` is a significant predictor of `Income`. This means we should keep the interaction between `Frost` and `Murder` in our model to produce more accurate predictions of `Income`.
+
+# Qualitative Predictor
+
+```{r}
+library(faraway)
+head(teengamb)
+```
+
+This $teengamb$ dataset is a survey about teenage gambling in Britain. The $sex$ is $0$ for male and $1$ for female. The $status$ is socioeconomic status score based on parents' occupation, $income$ is income in pounds per week, $verbal$ is verbal score in words out of $12$ correctly defined, and $gamble$ is expenditure on gambling in pounds per year. In this dataset, $sex$ is qualitative, and the rest are quantitative.\
+Now we use $gamble$ as the response and the rest as predictors to fit a MLR model to the data:\
+
+```{r}
+mod=lm(gamble~factor(sex)+status+income+verbal,data=teengamb)
+summary(mod)
+contrasts(factor(teengamb$sex))
+```
+
+Here, the factor level $0$ (male) for sex is the baseline level. The regression coefficient of $factor(sex)1$ is $-22.11833$, which should be interpreted like holding all other predictors fixed, on average one female spends $22.11833$ pounds per year less than one male on gambling.\
+Next we fit a model to predict $gamble$ using $sex$ and $income$ as well as an interaction term between them.\
+
+```{r}
+mod2=lm(gamble~factor(sex)*income,teengamb)
+summary(mod2)
+```
+
+Our fitted model is now: $$\widehat{gamble}=-2.6596+5.7996\times I(sex=1(female))+6.5181\times income-6.3432\times income\times I(sex=1(female))$$ And in this model, for a female, if $income$ increases by $1$ unit, then the $gamble$ will increase by $6.5181-6.3432=0.1749$.\
+
+# Checking Error Assumptions
+
+## Constant Variance (Homoscedasticity)
+
+If everything is well, we should see constant symmetrical variation. Nonconstant variance (heteroscedasticity) or nonlinear pattern indicates that the constant variance assumption is questionable.
+
+```{r}
+library(faraway)
+head(savings)
+```
+
+In this dataset, $sr$ is the saving rate (personal saving divided by disposable income), $pop15$ is the percent population under age of $15$, $pop75$ is the percent population over age of $75$, $dpi$ is the per-capita disposable income in dollars, $ddpi$ is the percent growth rate of $dpi$.
+
+```{r}
+lmod=lm(sr~pop15+pop75+dpi+ddpi, data=savings)
+plot(fitted(lmod),residuals(lmod),xlab='Fitted',ylab='Residuals')
+abline(h=0)
+```
+
+Everything seems alright in this plot. From this plot, no special pattern occurs and we can confirm that the constant variance assumption is satisfied.
+
+## Normality
+
+We want the residuals to follow a normal distribution because this ensures our results from the hypothesis test are valid, since p-value and confidence intervals are based off the assumption of a normal distribution.
+
+We can use Q-Q plot or Shapiro-Wilk test to check normality.
+
+Recall Q-Q plot compares the quantiles of our sample data to the quantiles of the theoretical distribution from our hypothesis test. Since the hypothesis test assumes normal distribution, if the sample data also follows the distribution, then it is also normally distributed. Perfect alignment is if the points align with the $x=y$ line, meaning the sample quantile equals to the theoretical quantile at every position.
+
+```{r}
+qqnorm(residuals(lmod),ylab='Residuals',main='')
+qqline(residuals(lmod))
+```
+
+The residuals line up on the $x=y$ line, so the residual is normal.
+
+Or we may use the Shapiro-Wilk test. Shapiro-Wilk test is a formal test for normality.
+
+```{r}
+shapiro.test(residuals(lmod))
+```
+
+The null hypothesis is that residuals are normal. Since the p-value is very large in this case, we fail to reject the null hypothesis and conclude that the residuals are normal.
+
+## Correlated Errors
+
+In general, it's difficult to check for correlated errors since there are just too many possible patterns of correlations that may occur. We do not have enough information to make any reasonable check. But some types of data have a structure which suggests where to look for problems. It's a temporal data. For the residuals versus year plot, if the errors were uncorrelated, we should expect to see a random scatter of points above and below the zero line. However in that plot, we see long sequence of points above(blue box) or below(red box) the line. This is an indication of positive serial correlation. For the successive pairs of residuals plot, we can see a positive correlation, which indicates positive serial correlation.\
+
+# Finding Unusual Observations
+
+## Leverage
+
+A high-leverage point is extreme in the predictor space. It has the potential to influence the fit, but does not necessarily do so (High leverage, low influence vs. High leverage, high influence). It is important to first identify such points. Deciding what to do about them can be difficult.\
+
+Recall that $H_{ii}$ is the leverage of $x_i$. And $\sum_i H_{ii}=p+1$, this can be easily proved using linear algebra knowledge. So the average value for leverage is $\frac{p+1}{n}$. A rough rule is that leverages with more than $2-3$ times of $\frac{p+1}{n}$.
+
+```{r, out.width='60%'}
+lev=hatvalues(lmod)
+head(lev)
+sum(lev)==4+1
+n=nrow(savings)
+p=4
+dat=data.frame(index=seq(n),leverage=lev)
+plot(leverage~index,col="white",data=dat,pch=NULL)
+text(leverage~index,labels = index,data=dat,cex=0.9,font=2)
+abline(h=(p+1)/n,col ="blue")
+abline(h=3*(p+1)/n,col="red")
+```
+
+We can see from this plot that two observations(with index number 44 and 49) are potentially high leverage observations.\
+
+## Outliers
+
+An outlier is a point that does not fit the current model well. Here we consider the standardized residuals $$r_i=\frac{y_i-\hat{y_i}}{\hat\sigma \sqrt{1-H_{ii}}}$$ The rule of thumb is that observations with absolute value of standardized residuals greater than or equal to $3$ are considered as outliers.\
+
+```{r}
+r=rstandard(lmod)
+which(abs(r)>=3)
+```
+
+In this case, no outliers. Or we may also use the plot to check:
+
+```{r}
+dat2=data.frame(index=seq(length(r)),abso_r=abs(r))
+plot(abso_r~index,col="white",data=dat2,pch=NULL,ylim=c(0,3.5))
+text(abso_r~index,labels = index,data=dat2,cex=0.9,font=2)
+abline(h=3,col="red")
+```
+
+Again we see no points with absolute value of standardized residuals greater than or equal to $3$. Our conclusion remains the same that there is no outlier.
+
+## Influential Observations
+
+An influential point is one whose removal from the dataset would cause a large change in the fit. An influential point may or may not be an outlier and may or may not have large leverage, but it will tend to have at least one of these two properties. We usually use Cook's distance. $$D_i=\frac{1}{p+1}r_i^2 \frac{H_{ii}}{1-H_{ii}}$$ One rule of thumb is that observations with Cook's distance greater than $4/n$ is influential.
+
+```{r}
+d=cooks.distance(lmod)
+which(d>4/n)
+```
